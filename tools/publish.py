@@ -13,7 +13,7 @@ SEVEN = r"C:\Program Files\7-Zip\7z.exe"
 # section, file, name, the Aurora script's kind of install
 LISTS = [("apps", "apps.ini", "Apps", "App"), ("games", "games.ini", "Games", "Homebrew"),
          ("dashboards", "dashboards.ini", "Dashboards", "App")]
-KEEP = {"title", "author", "description", "category", "repo", "titleid", "xex", "order"}
+KEEP = {"title", "author", "description", "category", "repo", "titleid", "xex", "order", "path"}
 
 
 def run(*args, **kw):
@@ -82,7 +82,7 @@ def main():
             if app["category"] != section:
                 continue
             version, package, size, tag = release(app)
-            path = app["title"] + "\\"
+            path = app.get("path", app["title"]) + "\\"  # a renamed app keeps its folder
             out += [f"[{key}]", f"itemTitle={app['title']}", f"itemVersion={version}", f"itemAuthor={app['author']}",
                     f"itemSize={size / 1048576:.1f} MB", f"itemDescription={app['description']}",
                     f"dataurl=https://github.com/{app['repo']}/releases/download/{tag}/{package}", f"path={path}",
