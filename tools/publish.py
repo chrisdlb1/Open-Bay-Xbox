@@ -5,10 +5,12 @@ For each app: takes the latest release of its releases repo, adds a .7z of the z
 none (Aurora does not unpack .zip; the Dashboard's updater only takes .zip), and writes openbay.ini and a list for each
 category. Run it after releasing an app, then commit and push.
 """
-import hashlib, json, pathlib, subprocess, sys, tempfile, zipfile
+import base64, hashlib, json, pathlib, subprocess, sys, tempfile, zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 RAW = "https://raw.githubusercontent.com/chrisdlb1/Open-Bay-Xbox/main/"
+# a copy of openbay.ini at an address short enough to type into Aurora: https://chrisdlb1.github.io/ob360.ini
+SHORT = "repos/chrisdlb1/chrisdlb1.github.io/contents/ob360.ini"
 SEVEN = r"C:\Program Files\7-Zip\7z.exe"
 # section, file, name, the Aurora script's kind of install
 LISTS = [("apps", "apps.ini", "Apps", "App"), ("games", "games.ini", "Games", "Homebrew"),
@@ -79,6 +81,17 @@ def art(key):
     return lines
 
 
+def short_copy(text):
+    there = json.loads(run("gh", "api", SHORT))
+    if base64.b64decode(there["content"]).replace(b"\r\n", b"\n") == text.encode():
+        return
+    who = {"name": "chrisdlb1", "email": "93797645+chrisdlb1@users.noreply.github.com"}
+    body = {"message": "Open Bay's lists changed", "content": base64.b64encode(text.encode()).decode(),
+            "sha": there["sha"], "author": who, "committer": who}
+    run("gh", "api", "-X", "PUT", SHORT, "--input", "-", input=json.dumps(body))
+    print("short address updated")
+
+
 def main():
     apps = sorted(((p.stem, listing(p)) for p in (ROOT / "apps").glob("*.ini")), key=lambda a: int(a[1].get("order", 99)))
     repo_file = ["[update]", f"repourl={RAW}openbay.ini", ""]
@@ -105,6 +118,7 @@ def main():
         elif target.exists():
             target.unlink()
     (ROOT / "openbay.ini").write_text("\n".join(repo_file), encoding="utf-8", newline="\n")
+    short_copy("\n".join(repo_file))
 
 
 main()
