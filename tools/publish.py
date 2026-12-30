@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Writes Open Bay's lists from apps/*.ini and each app's latest release: python tools/publish.py
+
+For each app: takes the latest release of its releases repo, adds a .7z of the zip's files beside the zip if there is
+none (Aurora does not unpack .zip; the Dashboard's updater only takes .zip), and writes openbay.ini and a list for each
+category. Run it after releasing an app, then commit and push.
+"""
+import hashlib, json, pathlib, subprocess, sys, tempfile, zipfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+RAW = "https://raw.githubusercontent.com/chrisdlb1/Open-Bay-Xbox/main/"
+SEVEN = r"C:\Program Files\7-Zip\7z.exe"
+# section, file, name, the Aurora script's kind of install
+LISTS = [("apps", "apps.ini", "Apps", "App"), ("games", "games.ini", "Games", "Homebrew"),
+         ("dashboards", "dashboards.ini", "Dashboards", "App")]
+KEEP = {"title", "author", "description", "category", "repo", "titleid", "xex", "order"}
+
+
+def run(*args, **kw):
+    return subprocess.run(args, check=True, capture_output=True, text=True, encoding="utf-8", **kw).stdout
+
+
+def listing(path):
+    out = dict(line.split("=", 1) for line in path.read_text(encoding="utf-8").splitlines() if "=" in line)
+    missing = {"title", "author", "description", "category", "repo"} - set(out)
+    if missing or set(out) - KEEP:
+        sys.exit(f"{path.name}: missing {sorted(missing)}, unknown {sorted(set(out) - KEEP)}")
+    return out
+
+
+def release(app):
+    """(version, the .7z's name, its size), making and uploading the .7z if the release has none"""
+    info = json.loads(run("gh", "release", "view", "-R", app["repo"], "--json", "tagName,assets"))
+    tag = info["tagName"]
+    assets = {a["name"]: a["size"] for a in info["assets"]}
+    zips = [n for n in assets if n.lower().endswith(".zip")]
+    if len(zips) != 1:
+        sys.exit(f"{app['repo']} {tag}: expected one zip, found {zips}")
+    name = zips[0][:-4] + ".7z"
+    size = assets.get(name)
+    if size is None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            run("gh", "release", "download", tag, "-R", app["repo"], "-p", zips[0], "-D", str(tmp))
+            with zipfile.ZipFile(tmp / zips[0]) as z:
+                for member in z.namelist():
+                    parts = member.rstrip("/").split("/")
+                    if ".." in parts or ":" in member or member.startswith(("/", "\\")):
+                        sys.exit(f"{zips[0]}: unsafe path {member}")
+                    if any(len(p) > 42 for p in parts):  # the console drive's limit
+                        sys.exit(f"{zips[0]}: name over 42 characters: {member}")
+                z.extractall(tmp / "files")
+            # the files at the root, as Aurora needs them; a 16 MB window, which the console can spare
+            run(SEVEN, "a", "-t7z", "-m0=lzma2", "-mx=7", "-md=16m", "-mf=off", str(tmp / name), ".", cwd=tmp / "files")
+            size = (tmp / name).stat().st_size
+            run("gh", "release", "upload", tag, str(tmp / name), "-R", app["repo"])
+    return tag.lstrip("v"), name, size, tag
+
+
+def art(key):
+    """the art keys for one app; the address changes with the picture, so that nobody keeps an old one"""
+    folder, lines = ROOT / "art" / key, []
+
+    def address(file):
+        return f"{RAW}art/{key}/{file.name}?v={hashlib.sha1(file.read_bytes()).hexdigest()[:8]}"
+
+    for key_name, file in (("artCover", "cover.png"), ("artTileSmall", "square.png"), ("artTileMedium", "wide.png"),
+                           ("artTileLarge", "square.png")):
+        if (folder / file).exists():
+            lines.append(f"{key_name}={address(folder / file)}")
+    for n, file in enumerate(sorted(folder.glob("shot*.jpg")), 1):
+        lines.append(f"screenshot{n}={address(file)}")
+    return lines
+
+
+def main():
+    apps = sorted(((p.stem, listing(p)) for p in (ROOT / "apps").glob("*.ini")), key=lambda a: int(a[1].get("order", 99)))
+    repo_file = ["[update]", f"repourl={RAW}openbay.ini", ""]
+    for section, file, name, kind in LISTS:
+        out = []
+        for key, app in apps:
+            if app["category"] != section:
+                continue
+            version, package, size, tag = release(app)
+            path = app["title"] + "\\"
+            out += [f"[{key}]", f"itemTitle={app['title']}", f"itemVersion={version}", f"itemAuthor={app['author']}",
+                    f"itemSize={size / 1048576:.1f} MB", f"itemDescription={app['description']}",
+                    f"dataurl=https://github.com/{app['repo']}/releases/download/{tag}/{package}", f"path={path}",
+                    f"releases=https://api.github.com/repos/{app['repo']}/releases/latest"]
+            out += [f"titleId={app['titleid']}"] if "titleid" in app else []
+            out += [f"xex={app['xex']}"] if "xex" in app else []
+            out += art(key) + [""]
+            print(f"{app['title']} {version}: {package} {size} bytes")
+        target = ROOT / file
+        if out:
+            target.write_text("\n".join(out), encoding="utf-8", newline="\n")
+            repo_file += [f"[{section}]", f"name=Open Bay - {name}", f"iniurl={RAW}{file}", f"type={kind}",
+                          "reload=false", ""]
+        elif target.exists():
+            target.unlink()
+    (ROOT / "openbay.ini").write_text("\n".join(repo_file), encoding="utf-8", newline="\n")
+
+
+main()
