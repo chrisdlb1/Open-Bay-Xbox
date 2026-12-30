@@ -13,7 +13,7 @@ SEVEN = r"C:\Program Files\7-Zip\7z.exe"
 # section, file, name, the Aurora script's kind of install
 LISTS = [("apps", "apps.ini", "Apps", "App"), ("games", "games.ini", "Games", "Homebrew"),
          ("dashboards", "dashboards.ini", "Dashboards", "App")]
-KEEP = {"title", "author", "description", "category", "repo", "titleid", "xex", "order", "path"}
+KEEP = {"title", "author", "description", "category", "repo", "titleid", "xex", "order", "path", "release"}
 
 
 def run(*args, **kw):
@@ -30,7 +30,13 @@ def listing(path):
 
 def release(app):
     """(version, the .7z's name, its size), making and uploading the .7z if the release has none"""
-    info = json.loads(run("gh", "release", "view", "-R", app["repo"], "--json", "tagName,assets"))
+    wanted = []
+    if "release" in app:  # the newest release tagged "<release>-<version>", which is never the repo's latest
+        tags = json.loads(run("gh", "release", "list", "-R", app["repo"], "--limit", "100", "--json", "tagName"))
+        wanted = [t["tagName"] for t in tags if t["tagName"].startswith(app["release"] + "-")][:1]
+        if not wanted:
+            sys.exit(f"{app['repo']}: no release tagged {app['release']}-")
+    info = json.loads(run("gh", "release", "view", *wanted, "-R", app["repo"], "--json", "tagName,assets"))
     tag = info["tagName"]
     assets = {a["name"]: a["size"] for a in info["assets"]}
     zips = [n for n in assets if n.lower().endswith(".zip")]
@@ -54,7 +60,7 @@ def release(app):
             run(SEVEN, "a", "-t7z", "-m0=lzma2", "-mx=7", "-md=16m", "-mf=off", str(tmp / name), ".", cwd=tmp / "files")
             size = (tmp / name).stat().st_size
             run("gh", "release", "upload", tag, str(tmp / name), "-R", app["repo"])
-    return tag.lstrip("v"), name, size, tag
+    return tag.split("-")[-1].lstrip("v"), name, size, tag
 
 
 def art(key):
