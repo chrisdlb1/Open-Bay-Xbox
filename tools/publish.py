@@ -24,7 +24,8 @@ SEVEN = r"C:\Program Files\7-Zip\7z.exe"
 # section, file, name, the Aurora script's kind of install
 LISTS = [("apps", "apps.ini", "Apps", "App"), ("games", "games.ini", "Games", "Homebrew"),
          ("dashboards", "dashboards.ini", "Dashboards", "App")]
-KEEP = {"title", "author", "description", "category", "repo", "titleid", "xex", "order", "path", "release"}
+KEEP = {"title", "author", "description", "category", "repo", "titleid", "xex", "order", "path", "release",
+        "shortdescription", "fonts", "buttons"}
 
 
 def run(*args, **kw):
@@ -80,7 +81,7 @@ def release(app, key):
         else:  # too big to commit (PowerFox): replace the release's .7z with the LZMA1 one
             run("gh", "release", "upload", tag, str(tmp / name), "-R", app["repo"], "--clobber")
             address = f"https://github.com/{app['repo']}/releases/download/{tag}/{name}"
-    return tag.split("-")[-1].lstrip("v"), address, size, tag
+    return tag.split("-")[-1].lstrip("v"), address, size, tag, assets[zips[0]]
 
 
 def art(key):
@@ -113,12 +114,13 @@ def short_copy(text):
 def main():
     apps = sorted(((p.stem, listing(p)) for p in (ROOT / "apps").glob("*.ini")), key=lambda a: int(a[1].get("order", 99)))
     repo_file = ["[update]", f"repourl={RAW}openbay.ini", ""]
+    installer = []  # BB-Installer's list of the apps, written below in its own shape
     for section, file, name, kind in LISTS:
         out = []
         for key, app in apps:
             if app["category"] != section:
                 continue
-            version, package, size, tag = release(app, key)
+            version, package, size, tag, zip_size = release(app, key)
             path = app.get("path", app["title"]) + "\\"  # a renamed app keeps its folder
             out += [f"[{key}]", f"itemTitle={app['title']}", f"itemVersion={version}", f"itemAuthor={app['author']}",
                     f"itemSize={size / 1048576:.1f} MB", f"itemDescription={app['description']}",
@@ -127,6 +129,17 @@ def main():
             out += [f"titleId={app['titleid']}"] if "titleid" in app else []
             out += [f"xex={app['xex']}"] if "xex" in app else []
             out += art(key) + [""]
+            if section == "apps" and "xex" in app:  # what BB-Installer offers its first run
+                short = app.get("shortdescription", app["description"].split("\\n")[0])
+                installer += [f"[{key}]", f"name={app['title']}", f"description={short}",
+                              f"releases=https://api.github.com/repos/{app['repo']}/releases/latest",
+                              f"folder={app.get('path', app['title'])}", f"xex={app['xex']}",
+                              f"icon=art/apps/{key}.png", f"size={zip_size}"]
+                if "fonts" in app:
+                    installer.append(f"fonts={app['fonts']}")
+                if "buttons" in app:
+                    installer.append(f"buttons={app['buttons']}")
+                installer.append("")
             print(f"{app['title']} {version}: {package} {size} bytes")
         target = ROOT / file
         if out:
@@ -136,6 +149,8 @@ def main():
         elif target.exists():
             target.unlink()
     (ROOT / "openbay.ini").write_text("\n".join(repo_file), encoding="utf-8", newline="\n")
+    if installer:
+        (ROOT / "installer.ini").write_text("\n".join(installer), encoding="utf-8", newline="\n")
     short_copy("\n".join(repo_file))
 
 
